@@ -6,6 +6,7 @@
 import json
 import math
 import os
+import random
 import sys
 import queue
 import threading
@@ -722,12 +723,23 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("LAN Camera Viewer")
         self.resize(1360, 800)
         self.focused: CameraTile | None = None
+        tour = cfg.get("tour") or {}
+        self._tour_mode = tour.get("mode", "sequential")
+        try:
+            self._tour_sec = max(3, int(tour.get("interval", 10) or 10))
+        except (TypeError, ValueError):
+            self._tour_sec = 10
+        self._tour_on = False
+        self._tour_idx = -1
+        self.tour_timer = QTimer(self)
+        self.tour_timer.timeout.connect(self._tour_tick)
 
         # หนึ่งช่องต่อหนึ่งเลนส์ (กล้อง 2 เลนส์ที่ส่งภาพซ้อนกันจะใช้สตรีมเดียวแล้วตัดครึ่ง)
         self.workers: dict[str, StreamWorker] = {}
         self._retired: list[StreamWorker] = []  # สตรีมที่สั่งปิดแล้ว รอเธรดจบ
         self.tile_cams: list[tuple["CameraTile", dict]] = []
-        self.cams = expand_cameras(cfg)
+        self._all_cams = expand_cameras(cfg, apply_view=False)
+        self.cams = expand_cameras(cfg)  # กรองตาม view_channels ถ้ามี
         for c in self.cams:
             t = CameraTile(c["name"], c.get("crop"))
             t.ip = c["ip"]
@@ -742,7 +754,10 @@ class MainWindow(QMainWindow):
         app_title = QLabel("LAN Camera Viewer")
         app_title.setObjectName("appTitle")
         n_dev = len({c["device"] for c in self.cams})
-        self.count_pill = QLabel(f"{n_dev} กล้อง · {len(self.tiles)} ช่อง")
+        if len(self.cams) < len(self._all_cams):
+            self.count_pill = QLabel(f"{n_dev} กล้อง · {len(self.tiles)}/{len(self._all_cams)} ช่อง")
+        else:
+            self.count_pill = QLabel(f"{n_dev} กล้อง · {len(self.tiles)} ช่อง")
         self.count_pill.setObjectName("statusPill")
 
         # คุณภาพ: อัตโนมัติ = ช่องเล็กใช้ SD (ประหยัดเครื่อง) ช่องที่ขยายเต็มใช้ HD
@@ -774,6 +789,14 @@ class MainWindow(QMainWindow):
         self.btn_rec.toggled.connect(self.toggle_record)
         btn_reconnect = theme.btn("", "refresh", kind="ghost", tip="เชื่อมต่อใหม่ทุกกล้อง")
         btn_reconnect.clicked.connect(self.connect_all)
+        self.btn_channels = theme.btn("เลือกช่อง", "grid", kind="ghost",
+                                       tip="เลือกช่องที่จะแสดงบนจอ (โหมดสลับกล้องจะวนเฉพาะช่องที่เลือก)")
+        self.btn_channels.clicked.connect(self.open_channel_picker)
+        mode_tip = "สุ่ม" if self._tour_mode == "random" else "เรียงลำดับ"
+        self.btn_tour = theme.btn("สลับกล้อง", "shuffle", kind="ghost",
+                                    tip=f"ขยายดูทีละช่องอัตโนมัติ ({mode_tip} · ทุก {self._tour_sec} วิ) – ตั้งค่าใน ตั้งค่า → ทั่วไป")
+        self.btn_tour.setCheckable(True)
+        self.btn_tour.toggled.connect(self.toggle_tour)
         btn_full = theme.btn("", "maximize", kind="ghost", tip="เต็มจอ (F11)")
         btn_full.clicked.connect(self.toggle_fullscreen)
         btn_settings = theme.btn("ตั้งค่า", "settings", kind="primary", tip="เพิ่ม / แก้ไขกล้อง", color="#ffffff")
@@ -790,9 +813,12 @@ class MainWindow(QMainWindow):
         self.btn_side.toggled.connect(self._set_side_visible)
         # ปุ่มที่มีข้อความ – หน้าต่างแคบจะเหลือแต่ไอคอน
         self._text_btns = [(btn_snap, btn_snap.text()), (self.btn_rec, self.btn_rec.text()),
+                           (self.btn_channels, self.btn_channels.text()),
+                           (self.btn_tour, self.btn_tour.text()),
                            (self.btn_web, self.btn_web.text()), (btn_settings, btn_settings.text())]
         self.app_title = app_title
-        self.info = theme.label("คลิกภาพ = เลือกกล้องที่จะหมุน · ดับเบิลคลิก = ขยาย" if self.tiles else "", "muted")
+        self.info = theme.label("เลือกช่อง · ดับเบิลคลิกขยาย · สลับกล้อง = วนอัตโนมัติ"
+                                if self.tiles else "", "muted")
         self.info.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)  # จอแคบให้หดได้ ไม่ทับปุ่ม
 
@@ -806,14 +832,14 @@ class MainWindow(QMainWindow):
         bar.addSpacing(6)
         bar.addWidget(self.count_pill)
         self.btn_back = theme.btn("กลับไปดูทุกกล้อง", "left", kind="primary", tip="กลับไปดูแบบตาราง (Esc)")
-        self.btn_back.clicked.connect(lambda: self.focused and self.toggle_focus(self.focused))
+        self.btn_back.clicked.connect(self._back_from_focus)
         self.btn_back.hide()
         bar.addSpacing(6)
         bar.addWidget(self.btn_back)
         bar.addSpacing(14)
         bar.addLayout(seg)
         bar.addSpacing(10)
-        for w in (btn_snap, self.btn_rec, btn_reconnect, btn_full):
+        for w in (btn_snap, self.btn_rec, btn_reconnect, self.btn_channels, self.btn_tour, btn_full):
             bar.addWidget(w)
         bar.addStretch()
         bar.addWidget(self.info)
@@ -963,9 +989,30 @@ class MainWindow(QMainWindow):
         self.btn_about.setToolTip(f"มีเวอร์ชันใหม่ {info['version']} – คลิกเพื่ออัปเดต" if info
                                   else "เกี่ยวกับโปรแกรม / ผู้จัดทำ")
 
+    def _replace_with_cfg(self, cfg: dict):
+        """บันทึกค่า แล้วเปิดหน้าต่างใหม่ด้วย config ชุดนี้ (คงตำแหน่ง/เต็มจอ)"""
+        save_config(cfg)
+        setup_web(QApplication.instance(), cfg)
+        self._replacing = True
+        new = MainWindow(cfg)
+        new.setGeometry(self.geometry())
+        QApplication.instance().main_window = new  # เก็บอ้างอิงไว้ ไม่ให้หน้าต่างใหม่ถูกลบ
+        new.showFullScreen() if self.isFullScreen() else new.show()
+        self.close()
+
+    def open_channel_picker(self):
+        from channel_dialog import ChannelPickerDialog  # noqa: PLC0415
+        self.stop_tour()
+        dlg = ChannelPickerDialog(self.cfg, self)
+        if dlg.exec():
+            self.btn_rec.setChecked(False)
+            self.stop_workers()
+            self._replace_with_cfg(self.cfg)
+
     def open_settings(self, tab=0):
         """เปิดหน้าตั้งค่า – ปิดสตรีมก่อน (กล้องบางรุ่นรับคนดูพร้อมกันได้น้อย จะได้ทดสอบได้)"""
         from settings_dialog import SettingsDialog  # noqa: PLC0415
+        self.stop_tour()
         self.btn_rec.setChecked(False)
         self.stop_workers()
         for t in self.tiles:
@@ -973,14 +1020,7 @@ class MainWindow(QMainWindow):
             t.on_status("หยุดชั่วคราวระหว่างตั้งค่า")
         dlg = SettingsDialog(self.cfg, self, tab=tab if isinstance(tab, int) and not isinstance(tab, bool) else 0)
         if dlg.exec():
-            save_config(dlg.cfg)
-            setup_web(QApplication.instance(), dlg.cfg)
-            self._replacing = True
-            new = MainWindow(dlg.cfg)
-            new.setGeometry(self.geometry())
-            QApplication.instance().main_window = new  # เก็บอ้างอิงไว้ ไม่ให้หน้าต่างใหม่ถูกลบ
-            new.showFullScreen() if self.isFullScreen() else new.show()
-            self.close()
+            self._replace_with_cfg(dlg.cfg)
         else:
             self.connect_all()
 
@@ -1144,10 +1184,78 @@ class MainWindow(QMainWindow):
             wait_threads(self._retired, timeout=5)
 
     def toggle_focus(self, tile):
+        if self._tour_on:
+            self.stop_tour(keep_focus=True)
         self.focused = None if self.focused is tile else tile
         self.layout_grid()
         if self.quality() == "auto":
             self.sync_streams()
+
+    def _back_from_focus(self):
+        if self._tour_on:
+            self.stop_tour()
+        elif self.focused is not None:
+            self.toggle_focus(self.focused)
+
+    def toggle_tour(self, on: bool):
+        if on:
+            if len(self.tiles) < 2:
+                self.info.setText("ต้องมีอย่างน้อย 2 ช่องถึงจะสลับกล้องได้")
+                self.btn_tour.blockSignals(True)
+                self.btn_tour.setChecked(False)
+                self.btn_tour.blockSignals(False)
+                return
+            self._tour_on = True
+            self._tour_idx = -1
+            self.btn_tour.setIcon(theme.icon("pause", theme.ACCENT))
+            self.btn_tour.setToolTip("หยุดสลับกล้อง")
+            self._tour_tick()
+            self.tour_timer.start(self._tour_sec * 1000)
+        else:
+            self.stop_tour()
+
+    def stop_tour(self, keep_focus: bool = False):
+        was = self._tour_on
+        self._tour_on = False
+        self.tour_timer.stop()
+        if self.btn_tour.isChecked():
+            self.btn_tour.blockSignals(True)
+            self.btn_tour.setChecked(False)
+            self.btn_tour.blockSignals(False)
+        mode_tip = "สุ่ม" if self._tour_mode == "random" else "เรียงลำดับ"
+        self.btn_tour.setIcon(theme.icon("shuffle", theme.TEXT))
+        self.btn_tour.setToolTip(
+            f"ขยายดูทีละช่องอัตโนมัติ ({mode_tip} · ทุก {self._tour_sec} วิ) – ตั้งค่าใน ตั้งค่า → ทั่วไป")
+        if was and not keep_focus and self.focused is not None:
+            self.focused = None
+            self.layout_grid()
+            if self.quality() == "auto":
+                self.sync_streams()
+            self.info.setText("หยุดสลับกล้องแล้ว · กลับไปดูแบบตาราง")
+        elif was:
+            self.info.setText("หยุดสลับกล้องแล้ว")
+
+    def _tour_tick(self):
+        if not self._tour_on or len(self.tiles) < 2:
+            self.stop_tour()
+            return
+        if self._tour_mode == "random":
+            others = [t for t in self.tiles if t is not self.focused] or list(self.tiles)
+            tile = random.choice(others)
+            self._tour_idx = self.tiles.index(tile)
+        else:
+            self._tour_idx = (self._tour_idx + 1) % len(self.tiles)
+            tile = self.tiles[self._tour_idx]
+        self.focused = tile
+        self.layout_grid()
+        if self.quality() == "auto":
+            self.sync_streams()
+        if self.ptz:
+            self.ptz.select_by_ip(tile.ip)
+        if self.light:
+            self.light.select_by_ip(tile.ip)
+        mode = "สุ่ม" if self._tour_mode == "random" else "เรียง"
+        self.info.setText(f"สลับกล้อง ({mode}) · {tile.name} · ทุก {self._tour_sec} วิ")
 
     def snapshot_all(self):
         folder = media_dir(self.cfg, "snapshot_dir")
@@ -1178,8 +1286,10 @@ class MainWindow(QMainWindow):
         self.showNormal() if self.isFullScreen() else self.showFullScreen()
 
     def exit_fullscreen(self):
-        """Esc: ถ้ากำลังขยายดูกล้องเดียว → กลับไปตาราง ก่อน · กดอีกครั้งจึงออกจากเต็มจอ"""
-        if self.focused is not None:
+        """Esc: หยุดสลับกล้อง / กลับตาราง ก่อน · กดอีกครั้งจึงออกจากเต็มจอ"""
+        if self._tour_on:
+            self.stop_tour()
+        elif self.focused is not None:
             self.toggle_focus(self.focused)
         elif self.isFullScreen():
             self.showNormal()
