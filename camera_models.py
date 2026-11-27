@@ -218,8 +218,16 @@ def setting(cam: dict, key: str):
     return MODELS.get(cam.get("model", "custom"), MODELS["custom"]).get(key)
 
 
-def expand_cameras(cfg: dict) -> list[dict]:
-    """แตกกล้องที่เปิดใช้งานเป็นช่องภาพ (หนึ่งช่องต่อหนึ่งเลนส์)"""
+def channel_key(cam: dict) -> str:
+    """คีย์คงที่ของช่องภาพ (IP + path + crop) ใช้เลือกช่องที่จะแสดง"""
+    return f"{cam.get('ip', '')}|{cam.get('hd_path', '')}|{cam.get('crop') or ''}"
+
+
+def expand_cameras(cfg: dict, *, apply_view: bool = True) -> list[dict]:
+    """แตกกล้องที่เปิดใช้งานเป็นช่องภาพ (หนึ่งช่องต่อหนึ่งเลนส์)
+
+    apply_view=True จะกรองตาม cfg["view_channels"] ถ้ามี (รายการคีย์จาก channel_key)
+    """
     tiles = []
     for cam in cfg.get("cameras", []):
         if not cam.get("enabled", True) or not cam.get("ip"):
@@ -241,7 +249,14 @@ def expand_cameras(cfg: dict) -> list[dict]:
                 "ptz": bool(cam.get("ptz", MODELS.get(cam.get("model"), {}).get("ptz", False))),
                 "onvif_port": int(setting(cam, "onvif_port") or 80),
             })
-    return tiles
+    if not apply_view:
+        return tiles
+    keys = cfg.get("view_channels")
+    if not isinstance(keys, list):
+        return tiles
+    wanted = set(keys)
+    shown = [c for c in tiles if channel_key(c) in wanted]
+    return shown if shown else tiles  # คีย์เก่าหมดอายุ → แสดงทั้งหมด
 
 
 def frame_to_qimage(f, w=None, h=None):
