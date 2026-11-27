@@ -723,6 +723,19 @@ class SettingsDialog(QDialog):
         self.g_quality.addItem("SD – เบาที่สุด", "sd")
         self.g_quality.addItem("HD ทุกช่อง – ชัด แต่กินเครื่องมาก", "hd")
         self.g_quality.setCurrentIndex(max(0, self.g_quality.findData(self.cfg.get("quality", "auto"))))
+        tour = self.cfg.get("tour") or {}
+        self.g_tour_mode = QComboBox()
+        self.g_tour_mode.addItem("เรียงตามลำดับช่อง", "sequential")
+        self.g_tour_mode.addItem("สุ่มช่อง", "random")
+        self.g_tour_mode.setCurrentIndex(max(0, self.g_tour_mode.findData(tour.get("mode", "sequential"))))
+        self.g_tour_sec = QComboBox()
+        for sec, label in ((5, "5 วินาที"), (8, "8 วินาที"), (10, "10 วินาที"),
+                           (15, "15 วินาที"), (30, "30 วินาที"), (60, "1 นาที")):
+            self.g_tour_sec.addItem(label, sec)
+        sec = int(tour.get("interval", 10) or 10)
+        if self.g_tour_sec.findData(sec) < 0:
+            self.g_tour_sec.addItem(f"{sec} วินาที", sec)
+        self.g_tour_sec.setCurrentIndex(max(0, self.g_tour_sec.findData(sec)))
         self.g_ptz = QCheckBox("แสดงแผงหมุนกล้อง")
         self.g_ptz.setChecked(self.cfg.get("ptz", {}).get("enabled", True))
         self.g_update = QCheckBox("ตรวจหาเวอร์ชันใหม่อัตโนมัติตอนเปิดโปรแกรม")
@@ -740,12 +753,16 @@ class SettingsDialog(QDialog):
             return r
 
         f.addRow("คุณภาพภาพเริ่มต้น", self.g_quality)
+        f.addRow("โหมดสลับกล้อง", self.g_tour_mode)
+        f.addRow("เวลาต่อช่อง", self.g_tour_sec)
         f.addRow("", self.g_ptz)
         f.addRow("", self.g_update)
         f.addRow("โฟลเดอร์ภาพถ่าย", folder_row(self.g_snap))
         f.addRow("โฟลเดอร์วิดีโอ", folder_row(self.g_rec))
         v.addLayout(f)
-        note = theme.label("รหัสผ่านกล้องเก็บไว้ในไฟล์ config.json ในเครื่องนี้เท่านั้น (ตัวอัปเดตไม่ส่งข้อมูลใดๆ ออกไป) – อย่าส่งไฟล์นี้ให้คนอื่น", "hint")
+        note = theme.label("กดปุ่ม \"สลับกล้อง\" บนแถบเครื่องมือเพื่อขยายดูทีละช่องอัตโนมัติ "
+                           "(เรียงหรือสุ่มตามค่าด้านบน) · รหัสผ่านกล้องเก็บไว้ในไฟล์ config.json ในเครื่องนี้เท่านั้น "
+                           "(ตัวอัปเดตไม่ส่งข้อมูลใดๆ ออกไป) – อย่าส่งไฟล์นี้ให้คนอื่น", "hint")
         note.setWordWrap(True)
         v.addWidget(note)
         outer.addWidget(c)
@@ -805,6 +822,10 @@ class SettingsDialog(QDialog):
             return
         self.cfg["version"] = 2
         self.cfg["quality"] = self.g_quality.currentData()
+        self.cfg["tour"] = {
+            "mode": self.g_tour_mode.currentData(),
+            "interval": int(self.g_tour_sec.currentData() or 10),
+        }
         self.cfg["snapshot_dir"] = self.g_snap.text().strip() or DEFAULT_SNAPSHOT_DIR
         self.cfg["record_dir"] = self.g_rec.text().strip() or DEFAULT_RECORD_DIR
         self.cfg.setdefault("ptz", {})["enabled"] = self.g_ptz.isChecked()
