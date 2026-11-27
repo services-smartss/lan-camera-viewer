@@ -46,6 +46,13 @@ _ICONS = {
     "downright": '<path d="m7 7 10 10"/><path d="M17 7v10H7"/>',
     "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="{c}"/>',
     "play": '<polygon points="7 4 20 12 7 20 7 4" fill="{c}"/>',
+    "pause": '<rect x="6" y="4" width="4" height="16" rx="1" fill="{c}"/>'
+             '<rect x="14" y="4" width="4" height="16" rx="1" fill="{c}"/>',
+    "shuffle": '<path d="m16 3 4 4-4 4"/><path d="M4 7h4.5"/><path d="M20 7h-6.5L8 17H4"/>'
+               '<path d="m16 21 4-4-4-4"/><path d="M4 17h4.5"/><path d="M15 7h1"/>',
+    "grid": '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>'
+            '<rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+    "check": '<path d="M20 6 9 17l-5-5"/>',
     "wand": '<path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28'
             'a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/>'
             '<path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/>',
