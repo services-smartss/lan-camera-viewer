@@ -27,11 +27,21 @@
 
 ## รันจากซอร์สโค้ด
 ต้องใช้ Python 3.11 ขึ้นไป
+
+### Windows
 ```bat
 python -m venv venv
 venv\Scripts\pip install -r requirements.txt
 venv\Scripts\python tapo_viewer.py
 ```
+
+### macOS / Linux
+```bash
+python3 -m venv venv
+./venv/bin/pip install -r requirements.txt
+./venv/bin/python tapo_viewer.py
+```
+
 คัดลอก `config.example.json` ไปเป็น `config.json` หรือตั้งค่าในโปรแกรมก็ได้
 
 ## สร้างตัวติดตั้งเอง
